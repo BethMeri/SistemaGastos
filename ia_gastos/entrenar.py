@@ -3,7 +3,7 @@ from collections import Counter
 import joblib
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import accuracy_score, classification_report, confusion_matrix
+from sklearn.metrics import accuracy_score, classification_report
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 
@@ -29,15 +29,16 @@ X_train, X_test, y_train, y_test = train_test_split(
 palabras_vacias = [
     "de", "del", "la", "el", "en", "y", "a", "para", "con", "al", "e",
     "un", "una", "unos", "unas", "los", "las", "por", "mi", "mis",
-    "me", "compre", "compré", "pague", "pagué", "gaste", "gasté", "pedi", "pedí"
+    "me", "compre", "pague", "gaste", "pedi"
 ]
+
 modelo = Pipeline([
-    ("tfidf", TfidfVectorizer(ngram_range=(1, 2), stop_words=palabras_vacias)),
+    ("tfidf", TfidfVectorizer(ngram_range=(1, 2), stop_words=palabras_vacias, strip_accents="unicode")),
     ("clf", LogisticRegression(max_iter=1000)),
 ])
 
+# 1. Evaluar precisión con el examen (80/20)
 modelo.fit(X_train, y_train)
-
 y_pred_test = modelo.predict(X_test)
 precision = accuracy_score(y_test, y_pred_test)
 print(f"\nPrecisión global en prueba: {precision * 100:.1f}%\n")
@@ -50,20 +51,7 @@ for texto, real, pred in zip(X_test, y_test, y_pred_test):
 print("\n--- Reporte de clasificación ---")
 print(classification_report(y_test, y_pred_test, zero_division=0))
 
-etiquetas = modelo.classes_
-matriz = confusion_matrix(y_test, y_pred_test, labels=etiquetas)
-print("--- Matriz de confusión (Filas = Real | Columnas = Predicho) ---")
-print("Orden:", list(etiquetas))
-print(matriz)
-
+# 2. Reentrenar con el 100% del dataset para guardar el modelo final
+modelo.fit(textos, categorias)
 joblib.dump(modelo, "clasificador_gastos.joblib")
-
-pruebas = ["pan", "helado", "funda de celular", "fundas de basura", "bus", "netflix"]
-
-predicciones = modelo.predict(pruebas)
-probabilidades = modelo.predict_proba(pruebas)
-
-print("\n--- Resultados de prueba ---")
-for texto, pred, probs in zip(pruebas, predicciones, probabilidades):
-    confianza = max(probs) * 100
-    print(f"'{texto}' -> {pred} ({confianza:.1f}%)")
+print("Modelo final entrenado con el 100% de ejemplos y guardado correctamente.")
