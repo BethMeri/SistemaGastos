@@ -165,7 +165,7 @@ const Statistics = () => {
       {/* Encabezado + Selector de Mes */}
       <div className="statistics-header-row">
         <div>
-          <h2>📊 Estadísticas e Insights</h2>
+          <h2>📊 Estadísticas</h2>
           <p className="statistics-subtitle">
             {esTodosLosMeses
               ? 'Histórico global de gastos por mes y acumulado por categoría'

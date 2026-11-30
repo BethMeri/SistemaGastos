@@ -30,8 +30,12 @@ print(f"Precisión en prueba: {precision * 100:.1f}%\n")
 
 joblib.dump(modelo, "clasificador_gastos.joblib")
 
-pruebas = ["pan", "helado", "funda", "funda de celular", "fundas de basura", "bus", "netflix"]
-for p in pruebas:
-    pred = modelo.predict([p.lower()])[0]
-    prob = max(modelo.predict_proba([p.lower()])[0]) * 100
-    print(f"'{p}' -> {pred} ({prob:.1f}%)")
+pruebas = ["pan", "helado", "bus", "netflix"]
+
+predicciones = modelo.predict(pruebas)
+probabilidades = modelo.predict_proba(pruebas)
+
+print("\n--- Resultados de prueba ---")
+for texto, pred, probs in zip(pruebas, predicciones, probabilidades):
+    confianza = max(probs) * 100
+    print(f"'{texto}' -> {pred} ({confianza:.1f}%)")
