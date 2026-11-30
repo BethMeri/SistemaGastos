@@ -33,9 +33,10 @@ export default function Dashboard() {
   const [categoria, setCategoria] = useState('Alimentos');
   const [error, setError] = useState('');
 
-  // Estado para el Smart Parser (IA)
+ // Estado para el Smart Parser (IA)
   const [fraseIa, setFraseIa] = useState('');
   const [mensajeIaExito, setMensajeIaExito] = useState('');
+  const [procesandoIa, setProcesandoIa] = useState(false);
 
   // Estados para los filtros (Iniciamos en el mes actual del sistema por defecto)
   const [categoriaFiltro, setCategoriaFiltro] = useState('Todas');
@@ -51,13 +52,15 @@ export default function Dashboard() {
   }, [gastos]);
 
   // Manejador del Registro Inteligente por Lenguaje Natural (Smart Parser AI)
-  const handleSmartSubmit = (e) => {
+  const handleSmartSubmit = async (e) => {
     e.preventDefault();
-    if (!fraseIa.trim()) return;
+    if (!fraseIa.trim() || procesandoIa) return;
 
-    const gastoExtraido = parsearGastoInteligente(fraseIa);
+    setProcesandoIa(true);
+    const gastoExtraido = await parsearGastoInteligente(fraseIa);
+    setProcesandoIa(false);
 
-    if (gastoExtraido.monto <= 0) {
+    if (!gastoExtraido || gastoExtraido.monto <= 0) {
       setError("La IA no pudo detectar un monto válido. Prueba escribiendo ej: 'Gasté 15 en almuerzo'");
       return;
     }
@@ -74,12 +77,18 @@ export default function Dashboard() {
     };
 
     setGastos([nuevoGasto, ...gastos]);
-    setMensajeIaExito(`✨ ¡IA detectó con éxito! (${categoriaLimpia} - $${formatearMoneda(gastoExtraido.monto)})`);
+
+    const detalleConfianza = gastoExtraido.confianza
+      ? ` - Confianza: ${gastoExtraido.confianza}%`
+      : '';
+    setMensajeIaExito(
+      `✨ ¡IA detectó con éxito! (${categoriaLimpia} - $${formatearMoneda(gastoExtraido.monto)}${detalleConfianza})`
+    );
     setFraseIa('');
 
     setTimeout(() => {
       setMensajeIaExito('');
-    }, 4000);
+    }, 4500);
   };
 
   const handleSubmit = (e) => {
@@ -270,9 +279,10 @@ export default function Dashboard() {
             value={fraseIa}
             onChange={(e) => setFraseIa(e.target.value)}
             className="smart-parser-input"
+            disabled={procesandoIa}
           />
-          <button type="submit" className="smart-parser-btn">
-            Procesar con IA 🧠
+          <button type="submit" className="smart-parser-btn" disabled={procesandoIa}>
+            {procesandoIa ? 'Analizando... ⏳' : 'Procesar con IA 🧠'}
           </button>
         </form>
       </div>
