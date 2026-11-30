@@ -26,8 +26,11 @@ X_train, X_test, y_train, y_test = train_test_split(
     stratify=categorias,
 )
 
-palabras_vacias = ["de", "del", "la", "el", "en", "y", "a", "para", "con", "al", "e"]
-
+palabras_vacias = [
+    "de", "del", "la", "el", "en", "y", "a", "para", "con", "al", "e",
+    "un", "una", "unos", "unas", "los", "las", "por", "mi", "mis",
+    "me", "compre", "compré", "pague", "pagué", "gaste", "gasté", "pedi", "pedí"
+]
 modelo = Pipeline([
     ("tfidf", TfidfVectorizer(ngram_range=(1, 2), stop_words=palabras_vacias)),
     ("clf", LogisticRegression(max_iter=1000)),
