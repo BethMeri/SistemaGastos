@@ -3,7 +3,7 @@
 const API_BASE_URL = import.meta.env?.VITE_API_URL || 'http://localhost:4000';
 
 const clasificarLocalRespaldo = (textoLower) => {
-  if (/almuerzo|comida|desayuno|merienda|super|supermercado|restaurante|mcdonalds|eddy|cafe|sweet|pizza|hamburguesa|encebollado|bolon|pan/.test(textoLower)) {
+  if (/almuerzo|comida|desayuno|merienda|super|supermercado|restaurante|mcdonalds|eddy|cafe|sweet|pizza|hamburguesa|encebollado|bolon|pan|panes/.test(textoLower)) {
     return 'Alimentos';
   }
   if (/uber|taxi|gasolina|transporte|bus|pasaje|peaje|metrovia|indrive|parqueo/.test(textoLower)) {
@@ -27,20 +27,56 @@ const clasificarLocalRespaldo = (textoLower) => {
   return 'Otros';
 };
 
+const extraerMontoYTextoSinPrecio = (texto) => {
+  // 1. Prioridad: monto explícito con $, dólares/usd o "a/por <monto>"
+  const regexConMoneda = /(?:\b(?:a|por|de|en)\s+)?(?:\$\s*(\d+(?:\.\d{1,2})?)|(\d+(?:\.\d{1,2})?)\s*(?:d[oó]lares?|usd|\$))/i;
+  const matchMoneda = texto.match(regexConMoneda);
+
+  if (matchMoneda) {
+    const monto = parseFloat(matchMoneda[1] || matchMoneda[2]);
+    const textoRestante = texto.replace(matchMoneda[0], ' ');
+    return { monto, textoRestante };
+  }
+
+  // 2. Segunda opción: "a <monto>" o "por <monto>" al final (ej: "3 panes a 4")
+  const regexPreposicionFinal = /(?:\b(?:a|por)\s+)(\d+(?:\.\d{1,2})?)\s*$/i;
+  const matchPrep = texto.match(regexPreposicionFinal);
+
+  if (matchPrep) {
+    const monto = parseFloat(matchPrep[1]);
+    const textoRestante = texto.replace(matchPrep[0], ' ');
+    return { monto, textoRestante };
+  }
+
+  // 3. Respaldo: tomar el último número de la frase (ej: "Encebollado 3.50" o "2 pasajes 0.90")
+  const todosLosNumeros = [...texto.matchAll(/\d+(?:\.\d{1,2})?/g)];
+  if (todosLosNumeros.length > 0) {
+    const ultimo = todosLosNumeros[todosLosNumeros.length - 1];
+    const monto = parseFloat(ultimo[0]);
+    const textoRestante =
+      texto.slice(0, ultimo.index) + ' ' + texto.slice(ultimo.index + ultimo[0].length);
+    return { monto, textoRestante };
+  }
+
+  return { monto: 0, textoRestante: texto };
+};
+
 export const parsearGastoInteligente = async (texto) => {
   if (!texto || typeof texto !== 'string') return null;
 
-  const textoLower = texto.toLowerCase();
-
-  // 1. Extracción de Monto (números enteros o decimales como 15, 12.50, etc.)
-  const regexMonto = /\d+(\.\d{1,2})?/;
-  const matchMonto = texto.match(regexMonto);
-  const monto = matchMonto ? parseFloat(matchMonto[0]) : 0;
+  // 1. Extracción inteligente de monto vs cantidad
+  const { monto, textoRestante } = extraerMontoYTextoSinPrecio(texto);
 
   // 2. Limpieza de descripción
-  let descripcion = texto
-    .replace(regexMonto, '')
-    .replace(/gast[eé]|pagu[eé]|cost[oó]|compr[eé]|\$/gi, '')
+  let descripcion = textoRestante
+    .replace(/\$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(
+      /(?:^|\s)(?:me\s+)?(?:gast[eé]|pagu[eé]|cost[oó]|compr[eé]|ped[ií])(?:\s+(?:en|de|del|el|la|los|las|un|una))?(?=\s|$)/gi,
+      ' '
+    )
+    .replace(/\s+/g, ' ')
     .trim();
 
   if (!descripcion) {
@@ -48,9 +84,10 @@ export const parsearGastoInteligente = async (texto) => {
   }
 
   descripcion = descripcion.charAt(0).toUpperCase() + descripcion.slice(1);
+  const categoriaLocal = clasificarLocalRespaldo(descripcion.toLowerCase());
 
   // 3. Clasificación con el modelo de IA en el backend (con respaldo local)
-  let categoria = clasificarLocalRespaldo(textoLower);
+  let categoria = categoriaLocal;
   let confianza = null;
   let fuente = 'fallback_local';
 
@@ -64,9 +101,15 @@ export const parsearGastoInteligente = async (texto) => {
     if (respuesta.ok) {
       const data = await respuesta.json();
       if (data.status === 'success' && data.categoria) {
-        categoria = data.categoria;
-        confianza = data.confianza;
-        fuente = data.fuente || 'modelo_ia';
+        // Si la IA duda con plurales y devuelve "Otros", pero las reglas locales sí reconocen la palabra, usamos la categoría local
+        if (data.categoria === 'Otros' && categoriaLocal !== 'Otros') {
+          categoria = categoriaLocal;
+          fuente = 'hibrido_ia_reglas';
+        } else {
+          categoria = data.categoria;
+          confianza = data.confianza;
+          fuente = data.fuente || 'modelo_ia';
+        }
       }
     }
   } catch (error) {
