@@ -5,6 +5,14 @@ import { parsearGastoInteligente } from '../utils/smartParser';
 import { formatearMoneda, normalizarCategoria } from '../utils/budgetInsights';
 import '../Styles/Dashboard.css';
 
+const obtenerFechaActualLocal = () => {
+  const hoy = new Date();
+  const anio = hoy.getFullYear();
+  const mes = String(hoy.getMonth() + 1).padStart(2, '0');
+  const dia = String(hoy.getDate()).padStart(2, '0');
+  return `${anio}-${mes}-${dia}`;
+};
+
 export default function Dashboard() {
   const [gastos, setGastos] = useState(() => {
     const gastosGuardados = localStorage.getItem('sistema_gastos');
@@ -33,16 +41,14 @@ export default function Dashboard() {
   const [categoria, setCategoria] = useState('Alimentos');
   const [error, setError] = useState('');
 
- // Estado para el Smart Parser (IA)
+  // Estado para el Smart Parser (IA)
   const [fraseIa, setFraseIa] = useState('');
   const [mensajeIaExito, setMensajeIaExito] = useState('');
   const [procesandoIa, setProcesandoIa] = useState(false);
 
-  // Estados para los filtros (Iniciamos en el mes actual del sistema por defecto)
+  // Estados para los filtros (Iniciamos en el mes actual local por defecto)
   const [categoriaFiltro, setCategoriaFiltro] = useState('Todas');
-  const [mesFiltro, setMesFiltro] = useState(() => {
-    return new Date().toISOString().slice(0, 7);
-  });
+  const [mesFiltro, setMesFiltro] = useState(() => obtenerFechaActualLocal().slice(0, 7));
 
   const [idEditando, setIdEditando] = useState(null);
   const [idConfirmando, setIdConfirmando] = useState(null);
@@ -134,7 +140,7 @@ export default function Dashboard() {
         concepto: concepto.trim(),
         monto: parseFloat(monto),
         categoria: categoriaLimpia,
-        fecha: new Date().toISOString().split('T')[0]
+        fecha: obtenerFechaActualLocal()
       };
 
       setGastos([nuevoGasto, ...gastos]);
@@ -171,7 +177,12 @@ export default function Dashboard() {
     return `${dia}/${mes}/${anio}`;
   };
 
-  const mesesDisponibles = [...new Set(gastos.map((gasto) => gasto.fecha.slice(0, 7)))].sort().reverse();
+  const mesActual = obtenerFechaActualLocal().slice(0, 7);
+  const mesesDisponibles = [
+    ...new Set([mesActual, ...gastos.map((gasto) => gasto.fecha.slice(0, 7))])
+  ]
+    .sort()
+    .reverse();
 
   const formatearMesNombre = (anioMes) => {
     if (!anioMes) return '';
@@ -244,7 +255,8 @@ export default function Dashboard() {
     XLSX.writeFile(workbook, nombreArchivo);
   };
 
-  const totalGastos = gastos.reduce((acc, item) => acc + item.monto, 0);
+  // Suma únicamente los gastos del mes/filtro seleccionado (o todos si mesFiltro === 'Todos')
+  const totalGastos = gastosMostrados.reduce((acc, item) => acc + item.monto, 0);
 
   return (
     <div className="dashboard-container">
@@ -255,7 +267,10 @@ export default function Dashboard() {
 
       {/* Tarjeta de Resumen */}
       <div className="card-resumen">
-        <h3>TOTAL GASTADO</h3>
+        <h3>
+          TOTAL GASTADO{' '}
+          {mesFiltro === 'Todos' ? '(TODOS LOS MESES)' : `(${formatearMesNombre(mesFiltro).toUpperCase()})`}
+        </h3>
         <p className="monto-total">${formatearMoneda(totalGastos)}</p>
       </div>
 
