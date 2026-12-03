@@ -13,24 +13,100 @@ const CATEGORIAS_VALIDAS = [
   'Otros'
 ];
 
+const cacheCategorias = new Map();
+
 const clasificarPorReglas = (texto) => {
-  const t = texto.toLowerCase();
-  if (/almuerzo|comida|desayuno|merienda|super|supermercado|restaurante|mcdonalds|eddy|cafe|pizza|hamburguesa|encebollado|bolon|pan/.test(t)) return 'Alimentos';
+  const t = texto
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+  if (/almuerzo|comida|desayuno|merienda|super|supermercado|restaurante|mcdonalds|eddy|cafe|pizza|hamburguesa|encebollado|bolon|pan|pollo|carne|pescado|arroz|leche|huevo|fruta|verdura|jugo|agua mineral|helado|snack|pastel|torta|galleta|empanada|ceviche/.test(t)) return 'Alimentos';
   if (/uber|taxi|gasolina|transporte|bus|pasaje|peaje|metrovia|indrive|parqueo/.test(t)) return 'Transporte';
-  if (/luz|agua|internet|telefono|recarga|plan|gas|alicuota/.test(t)) return 'Servicios';
+  if (/luz|agua|internet|recarga|plan|factura telefono|saldo|gas|alicuota/.test(t)) return 'Servicios';
   if (/netflix|spotify|disney|prime|icloud|chatgpt|crunchyroll|suscripcion|membresia/.test(t)) return 'Suscripciones';
   if (/cine|juego|steam|diversion|pelicula|teatro|concierto|karaoke|arcade/.test(t)) return 'Entretenimiento';
-  if (/celular|laptop|mouse|teclado|audifonos|cargador|cable|usb|webcam|pendrive|funda/.test(t)) return 'Tecnología';
-  if (/lavadora|cloro|detergente|escoba|jabon|papel higienico|servilletas|almohada|sabanas|bombillo|foco/.test(t)) return 'Hogar';
+  if (/celular|telefono|movil|iphone|smartphone|laptop|mouse|teclado|audifonos|parlante|bocina|cargador|cable|usb|webcam|pendrive|funda|computador|monitor/.test(t)) return 'Tecnología';
+  if (/lavadora|cloro|detergente|escoba|jabon|papel higienico|servilletas|almohada|sabanas|bombillo|foco|arriendo/.test(t)) return 'Hogar';
   return 'Otros';
+};
+
+const esperar = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const obtenerModelosNuevos = async (apiKey) => {
+  try {
+    const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+      headers: { 'x-goog-api-key': apiKey },
+      signal: AbortSignal.timeout(5000)
+    });
+    if (!resp.ok) return [];
+    const data = await resp.json();
+
+    return (data.models || [])
+      .filter((m) =>
+        Array.isArray(m.supportedGenerationMethods) &&
+        m.supportedGenerationMethods.includes('generateContent') &&
+        /gemini.*flash/i.test(m.name) &&
+        !/embedding|imagen|veo|tts|robotics|computer-use|deep-research|omni|preview|exp|audio|live|gemini-1\./i.test(m.name)
+      )
+      .map((m) => m.name.replace(/^models\//, ''))
+      .sort()
+      .reverse();
+  } catch {
+    return [];
+  }
+};
+
+const consultarModeloGemini = async (modelo, apiKey, payload) => {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`;
+
+  try {
+    const respuesta = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey
+      },
+      body: payload,
+      signal: AbortSignal.timeout(10000)
+    });
+
+    if (!respuesta.ok) {
+      return { ok: false, status: respuesta.status };
+    }
+
+    const data = await respuesta.json();
+    const textoRespuesta = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    const limpia = textoRespuesta.replace(/[*."'`\n\r]/g, '').trim();
+
+    const categoria = CATEGORIAS_VALIDAS.find(
+      (cat) => cat.toLowerCase() === limpia.toLowerCase()
+    );
+
+    return categoria ? { ok: true, categoria } : { ok: false, status: 200 };
+  } catch {
+    return { ok: false, status: 'TIMEOUT' };
+  }
+};
+
+const guardarEnCache = (clave, categoria) => {
+  if (cacheCategorias.size >= 500) {
+    cacheCategorias.clear();
+  }
+  cacheCategorias.set(clave, categoria);
 };
 
 const clasificarConGemini = async (texto) => {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) return null;
+  if (!apiKey) return { resultado: null, motivo: 'Sin GEMINI_API_KEY' };
 
-  const modelo = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`;
+  const claveCache = texto.toLowerCase();
+  if (cacheCategorias.has(claveCache)) {
+    return {
+      resultado: { categoria: cacheCategorias.get(claveCache), modelo: 'cache' },
+      motivo: null
+    };
+  }
 
   const prompt = `Eres un clasificador de gastos personales en Ecuador.
 Clasifica el siguiente gasto en UNA sola de estas categorías exactas:
@@ -38,77 +114,111 @@ ${CATEGORIAS_VALIDAS.join(', ')}
 
 Reglas:
 - Responde ÚNICAMENTE con el nombre exacto de la categoría, sin puntos, comillas ni explicaciones.
-- Ejemplos: "1 lavadora" -> Hogar, "destornillador" -> Hogar, "acetaminofén" -> Otros, "5 laptops" -> Tecnología, "encebollado" -> Alimentos.
+- Ejemplos: "1 lavadora" -> Hogar, "parlantes" -> Tecnología, "telefono iphone 15" -> Tecnología, "plan de telefono" -> Servicios, "pastel" -> Alimentos, "acetaminofén" -> Otros.
 
 Gasto: "${texto}"`;
 
-  const respuesta = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': apiKey
-    },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature: 0,
-        maxOutputTokens: 150
-      }
-    }),
-    signal: AbortSignal.timeout(5000)
+  const payload = JSON.stringify({
+    contents: [{ parts: [{ text: prompt }] }],
+    generationConfig: {
+      temperature: 0,
+      maxOutputTokens: 200
+    }
   });
 
-  if (!respuesta.ok) {
-    const detalle = await respuesta.text();
-    throw new Error(`HTTP ${respuesta.status}: ${detalle}`);
+  const modeloPrincipal = process.env.GEMINI_MODEL || 'gemini-flash-lite-latest';
+
+  // 1. Consulta directa al modelo principal en una sola petición
+  const resPrincipal = await consultarModeloGemini(modeloPrincipal, apiKey, payload);
+  if (resPrincipal.ok) {
+    guardarEnCache(claveCache, resPrincipal.categoria);
+    return {
+      resultado: { categoria: resPrincipal.categoria, modelo: modeloPrincipal },
+      motivo: null
+    };
   }
 
-  const data = await respuesta.json();
-  const textoRespuesta = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-  const limpia = textoRespuesta.replace(/[*."'`\n\r]/g, '').trim();
+  // 2. Solo si el principal falla, busca modelos alternativos disponibles
+  let ultimoMotivo = `${modeloPrincipal}: ${resPrincipal.status}`;
+  if (resPrincipal.status === 503 || resPrincipal.status === 429) {
+    await esperar(400);
+  }
 
-  const encontrada = CATEGORIAS_VALIDAS.find(
-    (cat) => cat.toLowerCase() === limpia.toLowerCase()
-  );
+  const descubiertos = (await obtenerModelosNuevos(apiKey))
+    .filter((m) => m !== modeloPrincipal)
+    .slice(0, 3);
 
-  return encontrada || null;
+  for (const modelo of descubiertos) {
+    const resModelo = await consultarModeloGemini(modelo, apiKey, payload);
+    if (resModelo.ok) {
+      guardarEnCache(claveCache, resModelo.categoria);
+      return {
+        resultado: { categoria: resModelo.categoria, modelo },
+        motivo: null
+      };
+    }
+    ultimoMotivo = `${modelo}: ${resModelo.status}`;
+  }
+
+  return { resultado: null, motivo: ultimoMotivo };
 };
 
 const clasificarConPython = (texto, res) => {
   const raizProyecto = path.resolve(__dirname, '../../../');
-  const scriptPython = path.join(raizProyecto, 'ia_gastos', 'predecir.py');
-  const pythonVenv = path.join(raizProyecto, 'ia_gastos', '.venv', 'Scripts', 'python.exe');
+  const carpetaIA = path.join(raizProyecto, 'ia_gastos');
+  const scriptPython = path.join(carpetaIA, 'predecir.py');
+  const pythonVenv = path.join(carpetaIA, '.venv', 'Scripts', 'python.exe');
   const ejecutablePython = fs.existsSync(pythonVenv) ? pythonVenv : 'python';
 
   execFile(
     ejecutablePython,
     [scriptPython, texto],
-    { encoding: 'utf8', timeout: 5000 },
-    (error, stdout, stderr) => {
+    {
+      cwd: carpetaIA,
+      encoding: 'utf8',
+      timeout: 15000,
+      env: { ...process.env, PYTHONIOENCODING: 'utf-8' }
+    },
+    (error, stdout) => {
       if (error) {
-        console.error('Error ejecutando IA Python, usando respaldo reglas:', stderr || error.message);
+        const catRegla = clasificarPorReglas(texto);
+        console.log(`[IA] Respaldo reglas -> ${catRegla}`);
         return res.json({
           status: 'success',
-          categoria: clasificarPorReglas(texto),
-          confianza: null,
+          categoria: catRegla,
+          confianza: 85,
           fuente: 'fallback_reglas'
         });
       }
 
       try {
         const resultado = JSON.parse(stdout.trim());
+        const categoriaRegla = clasificarPorReglas(texto);
+
+        if ((resultado.confianza ?? 0) < 35 && categoriaRegla !== 'Otros') {
+          console.log(`[IA] Respaldo híbrido -> ${categoriaRegla}`);
+          return res.json({
+            status: 'success',
+            categoria: categoriaRegla,
+            confianza: 85,
+            fuente: 'hibrido_python_reglas'
+          });
+        }
+
+        console.log(`[IA] Modelo Python -> ${resultado.categoria} (${resultado.confianza}%)`);
         return res.json({
           status: 'success',
           categoria: resultado.categoria,
           confianza: resultado.confianza,
           fuente: 'modelo_python'
         });
-      } catch (parseError) {
-        console.error('Error leyendo respuesta JSON de Python:', stdout);
+      } catch {
+        const catRegla = clasificarPorReglas(texto);
+        console.log(`[IA] Respaldo reglas -> ${catRegla}`);
         return res.json({
           status: 'success',
-          categoria: clasificarPorReglas(texto),
-          confianza: null,
+          categoria: catRegla,
+          confianza: 85,
           fuente: 'fallback_reglas'
         });
       }
@@ -127,21 +237,19 @@ const predecirCategoria = async (req, res) => {
   }
 
   const textoLimpio = texto.trim();
+  const { resultado, motivo } = await clasificarConGemini(textoLimpio);
 
-  try {
-    const categoriaGemini = await clasificarConGemini(textoLimpio);
-    if (categoriaGemini) {
-      return res.json({
-        status: 'success',
-        categoria: categoriaGemini,
-        confianza: 0.98,
-        fuente: 'gemini_api'
-      });
-    }
-  } catch (error) {
-    console.warn('Gemini no disponible, usando respaldo Python:', error.message);
+  if (resultado) {
+    console.log(`[IA] Gemini (${resultado.modelo}) -> ${resultado.categoria}`);
+    return res.json({
+      status: 'success',
+      categoria: resultado.categoria,
+      confianza: 98,
+      fuente: 'gemini_api'
+    });
   }
 
+  console.log(`[IA] Gemini no disponible (${motivo}), usando respaldo Python`);
   return clasificarConPython(textoLimpio, res);
 };
 

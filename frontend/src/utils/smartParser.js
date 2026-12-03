@@ -27,6 +27,20 @@ const clasificarLocalRespaldo = (textoLower) => {
   return 'Otros';
 };
 
+const obtenerFechaLocalISO = () => {
+  const fecha = new Date();
+  const anio = fecha.getFullYear();
+  const mes = String(fecha.getMonth() + 1).padStart(2, '0');
+  const dia = String(fecha.getDate()).padStart(2, '0');
+  return `${anio}-${mes}-${dia}`;
+};
+
+const limpiarPalabrasTemporales = (texto) => {
+  return texto
+    .replace(/\b(?:(?:el\s+d[ií]a\s+de|de)\s+)?(?:anteayer|antier|ayer|hoy)\b/gi, ' ')
+    .replace(/\bhace\s+\d+\s+d[ií]as?\b/gi, ' ');
+};
+
 const extraerMontoYTextoSinPrecio = (texto) => {
   // 1. Prioridad: monto explícito con $, dólares/usd o "a/por <monto>"
   const regexConMoneda = /(?:\b(?:a|por|de|en)\s+)?(?:\$\s*(\d+(?:\.\d{1,2})?)|(\d+(?:\.\d{1,2})?)\s*(?:d[oó]lares?|usd|\$))/i;
@@ -67,13 +81,15 @@ export const parsearGastoInteligente = async (texto) => {
   // 1. Extracción inteligente de monto vs cantidad
   const { monto, textoRestante } = extraerMontoYTextoSinPrecio(texto);
 
-  // 2. Limpieza de descripción
-  let descripcion = textoRestante
+  // 2. Limpieza de referencias de tiempo y verbos (manteniendo siempre la fecha local de hoy)
+  const textoSinTiempo = limpiarPalabrasTemporales(textoRestante);
+
+  let descripcion = textoSinTiempo
     .replace(/\$/g, '')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(
-      /(?:^|\s)(?:me\s+)?(?:gast[eé]|pagu[eé]|cost[oó]|compr[eé]|ped[ií])(?:\s+(?:en|de|del|el|la|los|las|un|una))?(?=\s|$)/gi,
+      /(?:^|\s)(?:me\s+)?(?:gast[eé]|pagu[eé]|cost[oó]|compr[eé]|ped[ií]|com[ií]|almorc[eé]|desayun[eé]|cen[eé]|tom[eé])(?:\s+(?:en|de|del|el|la|los|las|un|una|unos|unas))?(?=\s|$)/gi,
       ' '
     )
     .replace(/\s+/g, ' ')
@@ -101,7 +117,6 @@ export const parsearGastoInteligente = async (texto) => {
     if (respuesta.ok) {
       const data = await respuesta.json();
       if (data.status === 'success' && data.categoria) {
-        // Si la IA duda con plurales y devuelve "Otros", pero las reglas locales sí reconocen la palabra, usamos la categoría local
         if (data.categoria === 'Otros' && categoriaLocal !== 'Otros') {
           categoria = categoriaLocal;
           fuente = 'hibrido_ia_reglas';
@@ -123,6 +138,6 @@ export const parsearGastoInteligente = async (texto) => {
     descripcion,
     confianza,
     fuente,
-    fecha: new Date().toISOString().split('T')[0]
+    fecha: obtenerFechaLocalISO()
   };
 };
