@@ -15,11 +15,117 @@ const CATEGORIAS_VALIDAS = [
 
 const cacheCategorias = new Map();
 
-const clasificarPorReglas = (texto) => {
-  const t = texto
+// Rutas del módulo de IA en Python
+const RAIZ_PROYECTO = path.resolve(__dirname, '../../../');
+const CARPETA_IA = path.join(RAIZ_PROYECTO, 'ia_gastos');
+const RUTA_DATASET = path.join(CARPETA_IA, 'dataset_gastos.json');
+const RUTA_DATASET_BASE = path.join(CARPETA_IA, 'dataset_gastos_base.json');
+const SCRIPT_PREDECIR = path.join(CARPETA_IA, 'predecir.py');
+const SCRIPT_ENTRENAR = path.join(CARPETA_IA, 'entrenar.py');
+const PYTHON_VENV = path.join(CARPETA_IA, '.venv', 'Scripts', 'python.exe');
+
+const UMBRAL_REENTRENAMIENTO = 5;
+let nuevosEjemplosAcumulados = 0;
+let entrenamientoEnCurso = false;
+
+const obtenerEjecutablePython = () => {
+  return fs.existsSync(PYTHON_VENV) ? PYTHON_VENV : 'python';
+};
+
+const normalizarClaveTexto = (texto) => {
+  return texto
     .toLowerCase()
     .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+};
+
+const limpiarTextoParaDataset = (texto) => {
+  // Quita cantidades iniciales (ej: "3 cakes" -> "cakes") para que el modelo generalice mejor
+  const sinCantidadInicial = texto.replace(/^\d+(?:\.\d+)?\s+/, '').trim();
+  const base = sinCantidadInicial.length >= 2 ? sinCantidadInicial : texto.trim();
+  return base.toLowerCase();
+};
+
+const reentrenarModeloPythonEnSegundoPlano = () => {
+  if (entrenamientoEnCurso || !fs.existsSync(SCRIPT_ENTRENAR)) return;
+
+  entrenamientoEnCurso = true;
+  console.log('[IA-AutoLearn] Alcanzados 5 ejemplos nuevos. Reentrenando modelo Python en segundo plano...');
+
+  execFile(
+    obtenerEjecutablePython(),
+    [SCRIPT_ENTRENAR],
+    {
+      cwd: CARPETA_IA,
+      encoding: 'utf8',
+      timeout: 30000,
+      env: { ...process.env, PYTHONIOENCODING: 'utf-8' }
+    },
+    (error) => {
+      entrenamientoEnCurso = false;
+      if (error) {
+        console.error('[IA-AutoLearn] Error al reentrenar modelo Python:', error.message);
+        return;
+      }
+      console.log('[IA-AutoLearn] Modelo clasificador_gastos.joblib actualizado con éxito.');
+    }
+  );
+};
+
+const registrarAprendizajeDesdeGemini = (textoOriginal, categoria) => {
+  try {
+    // Permite pausar el auto-aprendizaje desde .env con AUTO_APRENDER=false
+    if (process.env.AUTO_APRENDER === 'false') return;
+    if (!fs.existsSync(RUTA_DATASET)) return;
+
+    const textoLimpio = limpiarTextoParaDataset(textoOriginal);
+    const claveNormalizada = normalizarClaveTexto(textoLimpio);
+
+    if (!claveNormalizada || claveNormalizada.length < 2 || claveNormalizada === 'gasto rapido con ia') {
+      return;
+    }
+
+    // Crea una copia intacta del dataset original la primera vez para conservar tus métricas base
+    if (!fs.existsSync(RUTA_DATASET_BASE)) {
+      fs.copyFileSync(RUTA_DATASET, RUTA_DATASET_BASE);
+      console.log('[IA-AutoLearn] Respaldo creado: dataset_gastos_base.json');
+    }
+
+    const contenido = fs.readFileSync(RUTA_DATASET, 'utf8');
+    const dataset = JSON.parse(contenido);
+    if (!Array.isArray(dataset)) return;
+
+    const yaExiste = dataset.some(
+      (item) => item.texto && normalizarClaveTexto(item.texto) === claveNormalizada
+    );
+
+    if (yaExiste) return;
+
+    dataset.push({
+      texto: textoLimpio,
+      categoria
+    });
+
+    fs.writeFileSync(RUTA_DATASET, JSON.stringify(dataset, null, 2), 'utf8');
+    nuevosEjemplosAcumulados += 1;
+
+    console.log(
+      `[IA-AutoLearn] Aprendido: "${textoLimpio}" -> ${categoria} (${nuevosEjemplosAcumulados}/${UMBRAL_REENTRENAMIENTO})`
+    );
+
+    if (nuevosEjemplosAcumulados >= UMBRAL_REENTRENAMIENTO) {
+      nuevosEjemplosAcumulados = 0;
+      reentrenarModeloPythonEnSegundoPlano();
+    }
+  } catch (error) {
+    console.error('[IA-AutoLearn] No se pudo guardar en dataset_gastos.json:', error.message);
+  }
+};
+
+const clasificarPorReglas = (texto) => {
+  const t = normalizarClaveTexto(texto);
 
   if (/almuerzo|comida|desayuno|merienda|super|supermercado|restaurante|mcdonalds|eddy|cafe|pizza|hamburguesa|encebollado|bolon|pan|pollo|carne|pescado|arroz|leche|huevo|fruta|verdura|jugo|agua mineral|helado|snack|pastel|torta|galleta|empanada|ceviche/.test(t)) return 'Alimentos';
   if (/uber|taxi|gasolina|transporte|bus|pasaje|peaje|metrovia|indrive|parqueo/.test(t)) return 'Transporte';
@@ -164,17 +270,11 @@ Gasto: "${texto}"`;
 };
 
 const clasificarConPython = (texto, res) => {
-  const raizProyecto = path.resolve(__dirname, '../../../');
-  const carpetaIA = path.join(raizProyecto, 'ia_gastos');
-  const scriptPython = path.join(carpetaIA, 'predecir.py');
-  const pythonVenv = path.join(carpetaIA, '.venv', 'Scripts', 'python.exe');
-  const ejecutablePython = fs.existsSync(pythonVenv) ? pythonVenv : 'python';
-
   execFile(
-    ejecutablePython,
-    [scriptPython, texto],
+    obtenerEjecutablePython(),
+    [SCRIPT_PREDECIR, texto],
     {
-      cwd: carpetaIA,
+      cwd: CARPETA_IA,
       encoding: 'utf8',
       timeout: 15000,
       env: { ...process.env, PYTHONIOENCODING: 'utf-8' }
@@ -241,6 +341,11 @@ const predecirCategoria = async (req, res) => {
 
   if (resultado) {
     console.log(`[IA] Gemini (${resultado.modelo}) -> ${resultado.categoria}`);
+
+    if (resultado.modelo !== 'cache') {
+      registrarAprendizajeDesdeGemini(textoLimpio, resultado.categoria);
+    }
+
     return res.json({
       status: 'success',
       categoria: resultado.categoria,
