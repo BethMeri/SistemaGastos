@@ -3,6 +3,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   obtenerPresupuestoTotal,
   guardarPresupuestoTotal,
+  obtenerAhorroProtegido,
+  guardarAhorroProtegido,
   obtenerAsignacionesCategoria,
   guardarAsignacionesCategoria,
   analizarDistribucionMes,
@@ -12,10 +14,20 @@ import {
 } from '../utils/budgetInsights';
 import '../Styles/Statistics.css';
 
+const obtenerMesActualLocal = () => {
+  const hoy = new Date();
+  const anio = hoy.getFullYear();
+  const mes = String(hoy.getMonth() + 1).padStart(2, '0');
+  return `${anio}-${mes}`;
+};
+
 const Statistics = () => {
   const [gastos, setGastos] = useState([]);
   const [presupuestoTotal, setPresupuestoTotal] = useState(() => obtenerPresupuestoTotal());
   const [inputTotal, setInputTotal] = useState(() => String(obtenerPresupuestoTotal()));
+
+  const [ahorroProtegido, setAhorroProtegido] = useState(() => obtenerAhorroProtegido());
+  const [inputAhorro, setInputAhorro] = useState(() => String(obtenerAhorroProtegido()));
 
   const [asignaciones, setAsignaciones] = useState(() => obtenerAsignacionesCategoria());
   const [borradorAsignaciones, setBorradorAsignaciones] = useState(() => obtenerAsignacionesCategoria());
@@ -23,7 +35,7 @@ const Statistics = () => {
   const [mensajeGuardado, setMensajeGuardado] = useState('');
 
   // 'Todos' para vista global o 'YYYY-MM' para un mes específico
-  const [mesSeleccionado, setMesSeleccionado] = useState(() => new Date().toISOString().slice(0, 7));
+  const [mesSeleccionado, setMesSeleccionado] = useState(() => obtenerMesActualLocal());
   const [menuMesAbierto, setMenuMesAbierto] = useState(false);
   const dropdownRef = useRef(null);
 
@@ -43,7 +55,7 @@ const Statistics = () => {
   }, []);
 
   const esTodosLosMeses = mesSeleccionado === 'Todos';
-  const mesActual = new Date().toISOString().slice(0, 7);
+  const mesActual = obtenerMesActualLocal();
 
   const mesesDisponibles = [
     ...new Set([mesActual, ...gastos.map((g) => g.fecha?.slice(0, 7)).filter(Boolean)])
@@ -60,13 +72,23 @@ const Statistics = () => {
     return `${nombreMes.charAt(0).toUpperCase() + nombreMes.slice(1)} ${anio}`;
   };
 
-  const handleGuardarTotal = (e) => {
-    e.preventDefault();
-    const nuevo = guardarPresupuestoTotal(inputTotal);
-    if (!nuevo) return;
-    setPresupuestoTotal(nuevo);
-    setMensajeGuardado('Presupuesto mensual actualizado');
+  const mostrarToast = (texto) => {
+    setMensajeGuardado(texto);
     setTimeout(() => setMensajeGuardado(''), 2500);
+  };
+
+  const handleGuardarConfiguracion = (e) => {
+    e.preventDefault();
+    const nuevoTotal = guardarPresupuestoTotal(inputTotal);
+    if (!nuevoTotal) return;
+
+    const ahorroLimpio = Math.min(guardarAhorroProtegido(inputAhorro), nuevoTotal);
+    guardarAhorroProtegido(ahorroLimpio);
+
+    setPresupuestoTotal(nuevoTotal);
+    setAhorroProtegido(ahorroLimpio);
+    setInputAhorro(String(ahorroLimpio));
+    mostrarToast('Presupuesto y meta de ahorro guardados');
   };
 
   const handleCambioAsignacion = (categoria, valor) => {
@@ -85,8 +107,7 @@ const Statistics = () => {
     guardarAsignacionesCategoria(limpios);
     setAsignaciones(limpios);
     setEditandoReparto(false);
-    setMensajeGuardado('Reparto por categorías guardado');
-    setTimeout(() => setMensajeGuardado(''), 2500);
+    mostrarToast('Reparto por categorías guardado');
   };
 
   // --- Datos para vista de un mes concreto ---
@@ -95,14 +116,15 @@ const Statistics = () => {
     gastosMes,
     presupuestoTotal,
     asignaciones,
-    esTodosLosMeses ? mesActual : mesSeleccionado
+    esTodosLosMeses ? mesActual : mesSeleccionado,
+    ahorroProtegido
   );
 
   const sumaBorrador = Object.values(borradorAsignaciones).reduce(
     (acc, v) => acc + (Number(v) || 0),
     0
   );
-  const diferenciaBorrador = presupuestoTotal - sumaBorrador;
+  const diferenciaBorrador = analisis.techoGastable - sumaBorrador;
 
   const categoriaMayor = analisis.categorias.find((c) => c.gastado > 0);
   const categoriasVisibles = analisis.categorias.filter((c) => c.gastado > 0 || c.asignado > 0);
@@ -169,7 +191,7 @@ const Statistics = () => {
           <p className="statistics-subtitle">
             {esTodosLosMeses
               ? 'Histórico global de gastos por mes y acumulado por categoría'
-              : 'Presupuesto mensual, reparto por categoría y diagnóstico inteligente'}
+              : 'Presupuesto mensual, ahorro protegido y diagnóstico inteligente'}
           </p>
         </div>
 
@@ -331,14 +353,27 @@ const Statistics = () => {
             <div className="stat-card">
               <h3>Gasto del Mes</h3>
               <p className="stat-value">${formatearMoneda(analisis.totalGastado)}</p>
-              <span className="stat-hint">de ${formatearMoneda(analisis.presupuestoTotal)} presupuestados</span>
+              <span className="stat-hint">
+                {analisis.ahorroProtegido > 0
+                  ? `de $${formatearMoneda(analisis.techoGastable)} gastables`
+                  : `de $${formatearMoneda(analisis.presupuestoTotal)} presupuestados`}
+              </span>
             </div>
 
             <div className="stat-card">
-              <h3>Asignado en Categorías</h3>
-              <p className="stat-value">${formatearMoneda(analisis.totalAsignado)}</p>
+              <h3>{analisis.ahorroProtegido > 0 ? 'Ahorro Protegido' : 'Asignado en Categorías'}</h3>
+              <p className="stat-value">
+                $
+                {formatearMoneda(
+                  analisis.ahorroProtegido > 0 ? analisis.ahorroProtegido : analisis.totalAsignado
+                )}
+              </p>
               <span className="stat-hint">
-                {analisis.restantePorAsignar >= 0
+                {analisis.ahorroProtegido > 0
+                  ? analisis.ahorroIntacto
+                    ? 'Reservado e intacto este mes'
+                    : `$${formatearMoneda(analisis.ahorroComprometido)} comprometidos`
+                  : analisis.restantePorAsignar >= 0
                   ? `$${formatearMoneda(analisis.restantePorAsignar)} libres por asignar`
                   : `$${formatearMoneda(Math.abs(analisis.restantePorAsignar))} por encima del total`}
               </span>
@@ -357,32 +392,45 @@ const Statistics = () => {
             </div>
           </div>
 
-          {/* Presupuesto Global, Reparto y Diagnóstico IA */}
+          {/* Presupuesto Global, Ahorro Protegido en Dólares y Alertas */}
           <div className="budget-insights-card">
             <div className="budget-header">
               <div>
-                <h3>🎯 Presupuesto Mensual & Diagnóstico IA</h3>
+                <h3>🎯 Presupuesto Mensual</h3>
                 <p className="budget-sub">
-                  Define tu monto total del mes y reparte cuánto planeas gastar en cada categoría
+                  Ingresa tu presupuesto, cuánto deseas ahorrar y reparte el saldo entre categorías
                 </p>
               </div>
 
               <div className="budget-controls-right">
                 {!editandoReparto && (
-                  <form onSubmit={handleGuardarTotal} className="budget-global-form">
-                    <div className="budget-input-group">
-                      <span>$</span>
+                  <form onSubmit={handleGuardarConfiguracion} className="budget-global-form">
+                    <div className="budget-input-group" title="Presupuesto total del mes">
+                      <span className="input-prefix-label">Presupuesto $</span>
                       <input
                         type="number"
                         min="0.01"
                         step="0.01"
                         value={inputTotal}
                         onChange={(e) => setInputTotal(e.target.value)}
-                        placeholder="1000.00"
+                        placeholder="1000"
                       />
                     </div>
+
+                    <div className="budget-input-group savings-input-box" title="Monto fijo en dólares que deseas proteger como ahorro">
+                      <span className="input-prefix-label savings-label">🛡️ Ahorro $</span>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={inputAhorro}
+                        onChange={(e) => setInputAhorro(e.target.value)}
+                        placeholder="0"
+                      />
+                    </div>
+
                     <button type="submit" className="budget-save-btn">
-                      Guardar Total
+                      Guardar
                     </button>
                   </form>
                 )}
@@ -402,13 +450,13 @@ const Statistics = () => {
 
             {mensajeGuardado && <div className="budget-saved-toast">✓ {mensajeGuardado}</div>}
 
-            {/* Panel para repartir el presupuesto total entre categorías */}
+            {/* Panel para repartir el presupuesto disponible entre categorías */}
             {editandoReparto && (
               <form onSubmit={handleGuardarReparto} className="category-split-panel">
                 <div className="split-summary-bar">
                   <span>
                     Repartido: <strong>${formatearMoneda(sumaBorrador)}</strong> de{' '}
-                    <strong>${formatearMoneda(presupuestoTotal)}</strong>
+                    <strong>${formatearMoneda(analisis.techoGastable)}</strong> gastables
                   </span>
                   <span className={diferenciaBorrador < 0 ? 'split-over' : 'split-ok'}>
                     {diferenciaBorrador >= 0
@@ -445,12 +493,18 @@ const Statistics = () => {
               </form>
             )}
 
-            {/* Barra de consumo total vs presupuesto mensual */}
+            {/* Barra de consumo total vs tope gastable */}
             <div className="budget-progress-wrapper">
               <div className="budget-numbers">
                 <span>
                   Gastado este mes: <strong>${formatearMoneda(analisis.totalGastado)}</strong> de{' '}
-                  <strong>${formatearMoneda(analisis.presupuestoTotal)}</strong>
+                  <strong>${formatearMoneda(analisis.techoGastable)}</strong>
+                  {analisis.ahorroProtegido > 0 && (
+                    <span className="savings-inline-tag">
+                      {' '}
+                      (🛡️ ${formatearMoneda(analisis.ahorroProtegido)} ahorro protegido)
+                    </span>
+                  )}
                 </span>
                 <span className={`budget-percent badge-${analisis.estadoGlobal}`}>
                   {analisis.porcentajeGlobal.toFixed(1)}%
@@ -465,72 +519,68 @@ const Statistics = () => {
               </div>
             </div>
 
-            {/* Insights y alertas */}
-            <div className="insights-list">
-              {analisis.estadoGlobal === 'excedido' && (
-                <div className="insight-alert insight-danger">
-                  <span>🚨</span>
-                  <span>
-                    <strong>Alerta IA:</strong> Superaste tu presupuesto mensual de $
-                    {formatearMoneda(analisis.presupuestoTotal)} por{' '}
-                    <strong>${formatearMoneda(Math.abs(analisis.restanteGlobal))}</strong>.
-                  </span>
-                </div>
-              )}
+            {/* Alertas críticas (solo aparecen si superas topes o estás en zona de alerta) */}
+            {(analisis.estadoGlobal !== 'normal' || analisis.categoriasExcedidas.length > 0) && (
+              <div className="insights-list">
+                {analisis.estadoGlobal === 'excedido' && (
+                  <div className="insight-alert insight-danger">
+                    <span>🚨</span>
+                    <span>
+                      <strong>Tope gastable superado:</strong> Excediste tu límite de $
+                      {formatearMoneda(analisis.techoGastable)} por{' '}
+                      <strong>${formatearMoneda(Math.abs(analisis.restanteGlobal))}</strong>.
+                    </span>
+                  </div>
+                )}
 
-              {analisis.estadoGlobal === 'alerta' && (
-                <div className="insight-alert insight-warning">
-                  <span>⚠️</span>
-                  <span>
-                    <strong>Aviso IA:</strong> Llevas el {analisis.porcentajeGlobal.toFixed(1)}% de tu presupuesto mensual;
-                    te quedan <strong>${formatearMoneda(analisis.restanteGlobal)}</strong> disponibles.
-                  </span>
-                </div>
-              )}
+                {analisis.estadoGlobal === 'alerta' && (
+                  <div className="insight-alert insight-warning">
+                    <span>⚠️</span>
+                    <span>
+                      <strong>Cerca del límite:</strong> Ya usaste el {analisis.porcentajeGlobal.toFixed(1)}% de tu tope
+                      gastable; te quedan <strong>${formatearMoneda(analisis.restanteGlobal)}</strong>.
+                    </span>
+                  </div>
+                )}
 
-              {analisis.estadoGlobal === 'normal' && (
-                <div className="insight-alert insight-success">
-                  <span>✅</span>
-                  <span>
-                    <strong>Diagnóstico IA:</strong> Has usado el {analisis.porcentajeGlobal.toFixed(1)}% de tu presupuesto
-                    mensual y aún tienes <strong>${formatearMoneda(analisis.restanteGlobal)}</strong> disponibles.
-                  </span>
-                </div>
-              )}
+                {analisis.categoriasExcedidas.length > 0 && (
+                  <div className="insight-alert insight-danger">
+                    <span>📌</span>
+                    <span>
+                      <strong>Categorías excedidas:</strong>{' '}
+                      {analisis.categoriasExcedidas
+                        .map(
+                          (c) =>
+                            `${c.nombre} ($${formatearMoneda(c.gastado)} / $${formatearMoneda(c.asignado)})`
+                        )
+                        .join(', ')}
+                      .
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
 
-              {analisis.categoriasExcedidas.length > 0 && (
-                <div className="insight-alert insight-danger">
-                  <span>📌</span>
-                  <span>
-                    <strong>Límite de categoría superado:</strong>{' '}
-                    {analisis.categoriasExcedidas
-                      .map(
-                        (c) =>
-                          `${c.nombre} ($${formatearMoneda(c.gastado)} / $${formatearMoneda(c.asignado)})`
-                      )
-                      .join(', ')}
-                    .
-                  </span>
+          {/* Apartado del Asesor Financiero IA (Bot) */}
+          <div className="ai-bot-card">
+            <div className="ai-bot-header">
+              <div className="ai-bot-avatar">🤖</div>
+              <div className="ai-bot-title-group">
+                <div className="ai-bot-title-row">
+                  <h3>Asesor Financiero IA</h3>
+                  <span className="ai-bot-badge">En línea</span>
                 </div>
-              )}
+                <p>Resumen inteligente para {formatearMesNombre(mesSeleccionado)}</p>
+              </div>
+            </div>
 
-              {analisis.esMesActual && analisis.totalGastado > 0 && (
-                <div
-                  className={`insight-alert ${
-                    analisis.proyectadoFinMes > analisis.presupuestoTotal ? 'insight-warning' : 'insight-info'
-                  }`}
-                >
-                  <span>🤖</span>
-                  <span>
-                    <strong>Proyección IA:</strong> A tu ritmo promedio actual (~$
-                    {formatearMoneda(analisis.promedioDiario)}/día), cerrarías el mes en{' '}
-                    <strong>~${formatearMoneda(analisis.proyectadoFinMes)}</strong>
-                    {analisis.proyectadoFinMes > analisis.presupuestoTotal
-                      ? `, por encima de tu presupuesto de $${formatearMoneda(analisis.presupuestoTotal)}.`
-                      : `, dentro de tu presupuesto de $${formatearMoneda(analisis.presupuestoTotal)}.`}
-                  </span>
+            <div className="ai-bot-messages">
+              {analisis.mensajesBot.map((mensaje, idx) => (
+                <div key={idx} className="ai-bot-bubble">
+                  <p>{mensaje}</p>
                 </div>
-              )}
+              ))}
             </div>
           </div>
 
